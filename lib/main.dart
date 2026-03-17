@@ -1,0 +1,656 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_joystick/flutter_joystick.dart';
+import 'dart:async';
+import 'dart:math';
+import 'package:flutter/services.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp])
+      .then((_) {
+    runApp(PacmanApp());
+  });
+}
+
+class PacmanApp extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Pacman Neon Arcade',
+      theme: ThemeData.dark().copyWith(
+        primaryColor: Colors.blue[800],
+        scaffoldBackgroundColor: Colors.black,
+      ),
+      home: StartScreen(),
+      debugShowCheckedModeBanner: false,
+    );
+  }
+}
+
+class StartScreen extends StatefulWidget {
+  @override
+  _StartScreenState createState() => _StartScreenState();
+}
+
+class _StartScreenState extends State<StartScreen> with SingleTickerProviderStateMixin {
+  final TextEditingController _nameController = TextEditingController();
+  bool _showInstructions = false;
+  late AnimationController _pulseController;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: Duration(seconds: 2),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _pulseController.dispose();
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration: BoxDecoration(
+          // FIXED: changed radialGradient to gradient
+          gradient: RadialGradient(
+            center: Alignment.center,
+            radius: 1.5,
+            colors: [Color(0xFF001233), Colors.black],
+          ),
+        ),
+        child: Center(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AnimatedBuilder(
+                  animation: _pulseController,
+                  builder: (context, child) {
+                    return Text(
+                      'PACMAN',
+                      style: TextStyle(
+                        fontSize: 64,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.yellow,
+                        letterSpacing: 8,
+                        shadows: [
+                          Shadow(
+                            blurRadius: 10 + (15 * _pulseController.value),
+                            color: Colors.yellowAccent.withOpacity(0.8),
+                          ),
+                          Shadow(
+                            blurRadius: 30 * _pulseController.value,
+                            color: Colors.orangeAccent,
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                SizedBox(height: 50),
+                if (!_showInstructions) ...[
+                  Container(
+                    width: 280,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.05),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: TextField(
+                      controller: _nameController,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white, fontSize: 18),
+                      decoration: InputDecoration(
+                        hintText: 'ENTER PLAYER NAME',
+                        hintStyle: TextStyle(color: Colors.grey[600], fontSize: 14),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        enabledBorder: OutlineInputBorder(
+                          borderSide: BorderSide(color: Colors.blue.withOpacity(0.5)),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderSide: BorderSide(color: Colors.yellow),
+                        ),
+                      ),
+                    ),
+                  ),
+                  SizedBox(height: 30),
+                  GestureDetector(
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => PacmanMaze(
+                            playerName: _nameController.text.isEmpty
+                                ? 'PLAYER 1'
+                                : _nameController.text.toUpperCase(),
+                          ),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: EdgeInsets.symmetric(horizontal: 50, vertical: 15),
+                      decoration: BoxDecoration(
+                        color: Colors.yellow,
+                        borderRadius: BorderRadius.circular(30),
+                        boxShadow: [
+                          BoxShadow(color: Colors.yellow.withOpacity(0.5), blurRadius: 20)
+                        ],
+                      ),
+                      child: Text(
+                        'INSERT COIN',
+                        style: TextStyle(fontSize: 20, color: Colors.black, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                ],
+                SizedBox(height: 20),
+                TextButton(
+                  onPressed: () {
+                    setState(() => _showInstructions = !_showInstructions);
+                  },
+                  child: Text(
+                    _showInstructions ? 'BACK' : 'HOW TO PLAY',
+                    style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                if (_showInstructions)
+                  Container(
+                    width: 320,
+                    margin: EdgeInsets.all(20),
+                    padding: EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.8),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.blueAccent),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Center(
+                          child: Text(
+                            'MISSION BRIEF',
+                            style: TextStyle(color: Colors.yellow, fontSize: 20, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        SizedBox(height: 15),
+                        // FIXED: changed Icons.joypad to Icons.videogame_asset
+                        instructionRow(Icons.videogame_asset, "Use joystick to navigate the maze."),
+                        instructionRow(Icons.circle, "Eat all dots to increase score."),
+                        instructionRow(Icons.warning, "Avoid the deadly ghosts!"),
+                        instructionRow(Icons.stars, "Big dots grant temporary power."),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget instructionRow(IconData icon, String text) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8.0),
+      child: Row(
+        children: [
+          Icon(icon, color: Colors.blueAccent, size: 18),
+          SizedBox(width: 12),
+          Expanded(child: Text(text, style: TextStyle(color: Colors.white70, fontSize: 14))),
+        ],
+      ),
+    );
+  }
+}
+
+class PacmanMaze extends StatefulWidget {
+  final String playerName;
+  PacmanMaze({required this.playerName});
+
+  @override
+  _PacmanMazeState createState() => _PacmanMazeState();
+}
+
+class _PacmanMazeState extends State<PacmanMaze> {
+  final int rowCount = 29;
+  final int colCount = 28;
+  int playerRow = 1;
+  int playerCol = 1;
+  int prevRow = 1;
+  int prevCol = 1;
+  int score = 0;
+  int lives = 3;
+  bool isGameOver = false;
+  bool isPaused = false;
+  double _mouthAngle = 0.3;
+  Timer? _animationTimer;
+  bool _isInvulnerable = false;
+  Timer? _invulnerabilityTimer;
+
+  List<List<int>> initialLayout = [];
+  List<List<int>> mazeLayout = [
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    [1,2,2,2,2,2,2,2,2,2,2,2,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,1],
+    [1,2,1,1,1,1,2,1,1,1,1,2,1,1,2,1,1,1,1,2,1,1,1,1,2,1,2,1],
+    [1,3,1,0,0,1,2,1,0,0,1,2,1,1,2,1,0,0,1,2,1,0,0,1,2,1,3,1],
+    [1,2,1,1,1,1,2,1,1,1,1,2,1,1,2,1,1,1,1,2,1,1,1,1,2,1,2,1],
+    [1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1],
+    [1,2,1,1,1,1,2,1,1,1,1,2,1,1,2,1,1,1,1,2,1,1,1,1,2,1,2,1],
+    [1,2,1,0,0,1,2,1,0,0,0,2,0,0,2,0,0,0,1,2,1,0,0,1,2,1,2,1],
+    [1,2,1,1,1,1,2,1,1,1,1,1,1,1,1,1,1,1,1,2,1,1,1,1,2,1,2,1],
+    [1,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,1],
+    [1,2,1,1,1,1,2,1,1,1,2,1,1,1,1,1,2,1,1,1,2,1,1,1,1,2,1,1],
+    [1,2,1,0,0,0,2,1,2,2,2,2,2,2,2,2,2,0,0,0,2,0,0,1,2,1,0,1],
+    [1,2,1,1,1,1,2,1,1,1,2,1,1,1,1,1,2,1,1,1,2,1,1,1,2,1,1,1],
+    [1,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,1],
+    [1,1,1,1,1,1,2,1,1,1,2,1,1,0,0,1,2,1,1,1,2,1,1,1,1,1,1,1],
+    [1,3,2,0,2,0,2,1,0,0,2,2,0,2,2,0,2,0,0,1,2,0,2,0,2,2,3,1],
+    [1,1,1,1,1,1,2,1,1,1,2,1,1,1,1,1,2,1,1,1,2,1,1,1,1,1,1,1],
+    [1,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,1],
+    [1,2,1,1,1,1,2,1,1,1,2,1,1,1,1,1,2,1,1,1,2,1,1,1,1,2,1,1],
+    [1,2,1,0,0,0,2,1,0,0,0,2,0,2,2,0,2,0,0,0,2,0,0,1,2,1,0,1],
+    [1,2,1,1,1,1,2,1,1,1,2,1,1,1,1,1,2,1,1,1,2,1,1,1,2,1,1,1],
+    [1,2,2,2,2,2,2,2,2,2,2,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,1],
+    [1,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,1],
+    [1,2,2,2,2,2,2,2,2,2,2,2,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,1],
+    [1,2,1,1,1,1,1,1,1,1,1,2,1,1,2,1,1,1,1,1,1,1,1,1,1,1,2,1],
+    [1,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,1],
+    [1,0,1,1,1,0,1,1,1,1,1,1,1,0,1,1,1,1,1,1,0,1,1,1,1,1,0,1],
+    [1,2,0,2,0,2,0,1,0,2,0,2,2,0,1,2,0,2,0,2,0,2,0,0,2,2,0,1],
+    [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+  ];
+
+  List<Offset> ghostPositions = [Offset(1, 13), Offset(14, 20), Offset(26, 7)];
+  List<Offset> ghostDirections = [Offset(0, 1), Offset(0, -1), Offset(1, 0)];
+
+  @override
+  void initState() {
+    super.initState();
+    initialLayout = mazeLayout.map((row) => [...row]).toList();
+    Timer.periodic(Duration(milliseconds: 350), (timer) {
+      if (!isGameOver && !isPaused) moveGhosts();
+    });
+    _animationTimer = Timer.periodic(Duration(milliseconds: 150), (timer) {
+      if (!isPaused) setState(() => _mouthAngle = _mouthAngle == 0.3 ? 0.05 : 0.3);
+    });
+  }
+
+  @override
+  void dispose() {
+    _animationTimer?.cancel();
+    _invulnerabilityTimer?.cancel();
+    super.dispose();
+  }
+
+  void moveGhosts() {
+    setState(() {
+      for (int i = 0; i < ghostPositions.length; i++) {
+        int currentRow = ghostPositions[i].dy.toInt();
+        int currentCol = ghostPositions[i].dx.toInt();
+        List<Offset> possibleDirections = [Offset(0, -1), Offset(0, 1), Offset(-1, 0), Offset(1, 0)];
+        possibleDirections.removeWhere((dir) => dir.dx == -ghostDirections[i].dx && dir.dy == -ghostDirections[i].dy);
+
+        List<Offset> validMoves = possibleDirections.where((dir) {
+          int newRow = currentRow + dir.dy.toInt();
+          int newCol = currentCol + dir.dx.toInt();
+          return (newRow >= 0 && newRow < mazeLayout.length && newCol >= 0 && newCol < mazeLayout[0].length && mazeLayout[newRow][newCol] != 1);
+        }).toList();
+
+        if (validMoves.isNotEmpty) {
+          Offset newDirection;
+          if (Random().nextDouble() < 0.2) {
+            newDirection = validMoves[Random().nextInt(validMoves.length)];
+          } else {
+            Offset bestDirection = validMoves[0];
+            double minDistance = double.infinity;
+            for (var dir in validMoves) {
+              int newRow = currentRow + dir.dy.toInt();
+              int newCol = currentCol + dir.dx.toInt();
+              double distance = sqrt(pow(playerRow - newRow, 2) + pow(playerCol - newCol, 2));
+              if (distance < minDistance) {
+                minDistance = distance;
+                bestDirection = dir;
+              }
+            }
+            newDirection = bestDirection;
+          }
+          ghostPositions[i] = Offset(currentCol.toDouble() + newDirection.dx, currentRow.toDouble() + newDirection.dy);
+          ghostDirections[i] = newDirection;
+        }
+      }
+      checkCollisions();
+    });
+  }
+
+  void checkCollisions() {
+    if (_isInvulnerable) return;
+    for (int i = 0; i < ghostPositions.length; i++) {
+      double distance = sqrt(pow(ghostPositions[i].dx - playerCol, 2) + pow(ghostPositions[i].dy - playerRow, 2));
+      if (distance < 0.8) {
+        handleGhostCollision();
+        break;
+      }
+    }
+  }
+
+  void handleGhostCollision() {
+    HapticFeedback.heavyImpact();
+    setState(() {
+      lives--;
+      _isInvulnerable = true;
+      _invulnerabilityTimer?.cancel();
+      _invulnerabilityTimer = Timer(Duration(seconds: 3), () => setState(() => _isInvulnerable = false));
+      if (lives <= 0) {
+        isGameOver = true;
+        showGameOverDialog();
+      } else {
+        playerRow = 1; playerCol = 1;
+        ghostPositions = [Offset(1, 13), Offset(14, 20), Offset(26, 7)];
+      }
+    });
+  }
+
+  void movePlayer(int dRow, int dCol) {
+    if (isPaused || isGameOver) return;
+    final newRow = playerRow + dRow;
+    final newCol = playerCol + dCol;
+    if (newRow >= 0 && newRow < mazeLayout.length && newCol >= 0 && newCol < mazeLayout[0].length && mazeLayout[newRow][newCol] != 1) {
+      setState(() {
+        prevRow = playerRow; prevCol = playerCol;
+        playerRow = newRow; playerCol = newCol;
+        if (mazeLayout[playerRow][playerCol] == 2) {
+          mazeLayout[playerRow][playerCol] = 0;
+          score += 10;
+          HapticFeedback.selectionClick();
+        } else if (mazeLayout[playerRow][playerCol] == 3) {
+          mazeLayout[playerRow][playerCol] = 0;
+          score += 50;
+          HapticFeedback.mediumImpact();
+        }
+        checkCollisions();
+      });
+    }
+  }
+
+  void showGameOverDialog() {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        backgroundColor: Color(0xFF1A1A1A),
+        shape: RoundedRectangleBorder(side: BorderSide(color: Colors.redAccent), borderRadius: BorderRadius.circular(15)),
+        title: Text("GAME OVER", style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+        content: Text("TOTAL SCORE: $score", style: TextStyle(color: Colors.white, fontSize: 20)),
+        actions: [
+          TextButton(
+            onPressed: () { Navigator.of(context).pop(); restartGame(); },
+            child: Text("RETRY", style: TextStyle(color: Colors.yellow, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void restartGame() {
+    setState(() {
+      playerRow = 1; playerCol = 1; prevRow = 1; prevCol = 1;
+      score = 0; lives = 3; isGameOver = false; isPaused = false;
+      _isInvulnerable = false;
+      mazeLayout = initialLayout.map((row) => [...row]).toList();
+      ghostPositions = [Offset(1, 13), Offset(14, 20), Offset(26, 7)];
+    });
+  }
+
+  void joystickMove(double x, double y) {
+    if (isPaused) return;
+    if (x.abs() > y.abs()) {
+      if (x > 0.4) movePlayer(0, 1); else if (x < -0.4) movePlayer(0, -1);
+    } else {
+      if (y > 0.4) movePlayer(1, 0); else if (y < -0.4) movePlayer(-1, 0);
+    }
+  }
+
+  Widget buildCell(int row, int col, int value) {
+    bool isPacmanVisible = !_isInvulnerable || DateTime.now().millisecond % 400 < 200;
+    if (row == playerRow && col == playerCol && isPacmanVisible) {
+      return Container(
+        color: Colors.black,
+        child: Center(
+          child: CustomPaint(
+            painter: PacmanPainter(direction: _getPacmanDirection(), mouthAngle: _mouthAngle),
+            size: Size(22, 22),
+          ),
+        ),
+      );
+    }
+    for (int i = 0; i < ghostPositions.length; i++) {
+      if (ghostPositions[i].dy.toInt() == row && ghostPositions[i].dx.toInt() == col) {
+        return Container(
+          color: Colors.black,
+          child: Center(
+            child: CustomPaint(
+              painter: GhostPainter(
+                color: [Colors.redAccent, Colors.pinkAccent, Colors.cyanAccent][i],
+                direction: ghostDirections[i],
+              ),
+              size: Size(22, 22),
+            ),
+          ),
+        );
+      }
+    }
+    switch (value) {
+      case 1:
+        return Container(
+          margin: EdgeInsets.all(0.5),
+          decoration: BoxDecoration(
+            color: Color(0xFF000814),
+            border: Border.all(color: Colors.blueAccent.withOpacity(0.4), width: 1),
+            borderRadius: BorderRadius.circular(2),
+            boxShadow: [BoxShadow(color: Colors.blue.withOpacity(0.1), blurRadius: 2)],
+          ),
+        );
+      case 2:
+        return Center(
+          child: Container(
+            width: 4, height: 4,
+            decoration: BoxDecoration(
+              color: Colors.yellow.withOpacity(0.8),
+              shape: BoxShape.circle,
+              boxShadow: [BoxShadow(color: Colors.yellow.withOpacity(0.5), blurRadius: 4)],
+            ),
+          ),
+        );
+      case 3:
+        return Center(
+          child: TweenAnimationBuilder(
+            tween: Tween<double>(begin: 0.8, end: 1.2),
+            duration: Duration(milliseconds: 500),
+            builder: (context, double val, child) {
+              return Transform.scale(
+                scale: val,
+                child: Container(
+                  width: 10, height: 10,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                    boxShadow: [BoxShadow(color: Colors.white.withOpacity(0.8), blurRadius: 10)],
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      default:
+        return Container(color: Colors.black);
+    }
+  }
+
+  Offset _getPacmanDirection() {
+    if (playerCol > prevCol) return Offset(1, 0);
+    if (playerCol < prevCol) return Offset(-1, 0);
+    if (playerRow > prevRow) return Offset(0, 1);
+    return Offset(0, -1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(15),
+                child: Container(
+                  padding: EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.05),
+                    border: Border.all(color: Colors.white.withOpacity(0.1)),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text("PLAYER", style: TextStyle(color: Colors.grey, fontSize: 10)),
+                          Text(widget.playerName, style: TextStyle(color: Colors.yellow, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                      Column(
+                        children: [
+                          Text("SCORE", style: TextStyle(color: Colors.grey, fontSize: 10)),
+                          Text("$score", style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                      Row(
+                        children: List.generate(3, (index) => Icon(
+                          Icons.favorite,
+                          color: index < lives ? Colors.redAccent : Colors.white10,
+                          size: 20,
+                        )),
+                      )
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: colCount / rowCount,
+                  child: Container(
+                    padding: EdgeInsets.all(4),
+                    child: GridView.builder(
+                      physics: NeverScrollableScrollPhysics(),
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: colCount,
+                      ),
+                      itemCount: rowCount * colCount,
+                      itemBuilder: (context, index) {
+                        int r = index ~/ colCount;
+                        int c = index % colCount;
+                        return buildCell(r, c, mazeLayout[r][c]);
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Container(
+              height: 180,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Colors.blue.withOpacity(0.05)],
+                ),
+              ),
+              child: Center(
+                child: Joystick(
+                  mode: JoystickMode.all,
+                  listener: (details) => joystickMove(details.x, details.y),
+                  base: Container(
+                    width: 100, height: 100,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.white.withOpacity(0.05),
+                      border: Border.all(color: Colors.blueAccent.withOpacity(0.3), width: 2),
+                    ),
+                  ),
+                  stick: Container(
+                    width: 50, height: 50,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.yellow,
+                      boxShadow: [BoxShadow(color: Colors.yellow.withOpacity(0.3), blurRadius: 15)],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class PacmanPainter extends CustomPainter {
+  final Offset direction;
+  final double mouthAngle;
+  PacmanPainter({required this.direction, required this.mouthAngle});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = Colors.yellow..style = PaintingStyle.fill;
+    double startAngle = 0;
+    if (direction.dx == 1) startAngle = mouthAngle;
+    else if (direction.dx == -1) startAngle = pi + mouthAngle;
+    else if (direction.dy == 1) startAngle = pi / 2 + mouthAngle;
+    else if (direction.dy == -1) startAngle = 3 * pi / 2 + mouthAngle;
+
+    canvas.drawArc(Rect.fromLTWH(0, 0, size.width, size.height), startAngle, 2 * pi - 2 * mouthAngle, true, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}
+
+class GhostPainter extends CustomPainter {
+  final Color color;
+  final Offset direction;
+  GhostPainter({required this.color, required this.direction});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color..maskFilter = MaskFilter.blur(BlurStyle.solid, 1.5);
+    var path = Path();
+    path.moveTo(0, size.height);
+    path.lineTo(0, size.height * 0.4);
+    path.arcToPoint(Offset(size.width, size.height * 0.4), radius: Radius.circular(size.width / 2), clockwise: true);
+    path.lineTo(size.width, size.height);
+    for (int i = 0; i <= 3; i++) {
+      path.relativeLineTo(-size.width / 4, i % 2 == 0 ? -4 : 4);
+    }
+    canvas.drawPath(path, paint);
+    final eyePaint = Paint()..color = Colors.white;
+    canvas.drawCircle(Offset(size.width * 0.3, size.height * 0.4), 3, eyePaint);
+    canvas.drawCircle(Offset(size.width * 0.7, size.height * 0.4), 3, eyePaint);
+    final pupilPaint = Paint()..color = Colors.black;
+    canvas.drawCircle(Offset(size.width * 0.3 + direction.dx * 1.5, size.height * 0.4 + direction.dy * 1.5), 1.5, pupilPaint);
+    canvas.drawCircle(Offset(size.width * 0.7 + direction.dx * 1.5, size.height * 0.4 + direction.dy * 1.5), 1.5, pupilPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}
