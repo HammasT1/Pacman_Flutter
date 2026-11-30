@@ -183,7 +183,7 @@ class _StartScreenState extends State<StartScreen> with SingleTickerProviderStat
                         instructionRow(Icons.videogame_asset, "Use joystick to navigate the maze."),
                         instructionRow(Icons.circle, "Eat all dots to increase score."),
                         instructionRow(Icons.warning, "Avoid the deadly ghosts!"),
-                        instructionRow(Icons.stars, "Big dots grant temporary power."),
+                        instructionRow(Icons.stars, "Big dots power you up: catch marked enemies for bonus points."),
                       ],
                     ),
                   ),
@@ -215,6 +215,15 @@ int enemyMoveInterval(int level) => max(140, 350 - (level - 1) * 30);
 /// Chance that an enemy moves randomly instead of chasing the player.
 double enemyRandomMoveChance(int level) => max(0.05, 0.2 - (level - 1) * 0.03);
 
+/// How long power mode lasts. It gets shorter each level, down to a minimum.
+int powerDuration(int level) => max(4000, 8000 - (level - 1) * 500);
+
+/// Points for catching an enemy during power mode.
+const int enemyCatchBonus = 150;
+
+/// How long a caught enemy stays offline after the current power mode ends.
+const int enemyRebootTime = 2000;
+
 class PacmanMaze extends StatefulWidget {
   final String playerName;
   PacmanMaze({required this.playerName});
@@ -237,6 +246,11 @@ class _PacmanMazeState extends State<PacmanMaze> {
   bool isLevelComplete = false;
   bool isPaused = false;
   double _mouthAngle = 0.3;
+  // Power and offline times are in milliseconds and only count down during play.
+  int powerRemaining = 0;
+  List<int> enemyOfflineTime = [0, 0, 0];
+  bool get isPowered => powerRemaining > 0;
+  Timer? _powerTimer;
   Timer? _enemyTimer;
   Timer? _animationTimer;
   bool _isInvulnerable = false;
@@ -286,6 +300,7 @@ class _PacmanMazeState extends State<PacmanMaze> {
     super.initState();
     initialLayout = mazeLayout.map((row) => [...row]).toList();
     _startEnemyTimer();
+    _powerTimer = Timer.periodic(Duration(milliseconds: 100), (timer) => _tickPower(100));
     _animationTimer = Timer.periodic(Duration(milliseconds: 150), (timer) {
       if (!isPaused) setState(() => _mouthAngle = _mouthAngle == 0.3 ? 0.05 : 0.3);
     });
@@ -298,7 +313,28 @@ class _PacmanMazeState extends State<PacmanMaze> {
     });
   }
 
+  void _tickPower(int elapsed) {
+    if (isPaused || isGameOver || isLevelComplete) return;
+    if (!isPowered && enemyOfflineTime.every((time) => time == 0)) return;
+    setState(() {
+      powerRemaining = max(0, powerRemaining - elapsed);
+      for (int i = 0; i < enemyOfflineTime.length; i++) {
+        enemyOfflineTime[i] = max(0, enemyOfflineTime[i] - elapsed);
+      }
+    });
+  }
+
+  void _catchEnemy(int i) {
+    HapticFeedback.mediumImpact();
+    score += enemyCatchBonus;
+    ghostPositions[i] = _enemyStartPositions[i];
+    ghostDirections[i] = _enemyStartDirections[i];
+    enemyOfflineTime[i] = powerRemaining + enemyRebootTime;
+  }
+
   void _resetPositions() {
+    powerRemaining = 0;
+    enemyOfflineTime = [0, 0, 0];
     playerRow = 1; playerCol = 1; prevRow = 1; prevCol = 1;
     ghostPositions = [..._enemyStartPositions];
     ghostDirections = [..._enemyStartDirections];
@@ -313,6 +349,7 @@ class _PacmanMazeState extends State<PacmanMaze> {
 
   @override
   void dispose() {
+    _powerTimer?.cancel();
     _enemyTimer?.cancel();
     _animationTimer?.cancel();
     _invulnerabilityTimer?.cancel();
@@ -322,10 +359,14 @@ class _PacmanMazeState extends State<PacmanMaze> {
   void moveGhosts() {
     setState(() {
       for (int i = 0; i < ghostPositions.length; i++) {
+        if (enemyOfflineTime[i] > 0) continue;
         int currentRow = ghostPositions[i].dy.toInt();
         int currentCol = ghostPositions[i].dx.toInt();
         List<Offset> possibleDirections = [Offset(0, -1), Offset(0, 1), Offset(-1, 0), Offset(1, 0)];
-        possibleDirections.removeWhere((dir) => dir.dx == -ghostDirections[i].dx && dir.dy == -ghostDirections[i].dy);
+        // Enemies only turn back on themselves when running away.
+        if (!isPowered) {
+          possibleDirections.removeWhere((dir) => dir.dx == -ghostDirections[i].dx && dir.dy == -ghostDirections[i].dy);
+        }
 
         List<Offset> validMoves = possibleDirections.where((dir) {
           int newRow = currentRow + dir.dy.toInt();
@@ -341,13 +382,13 @@ class _PacmanMazeState extends State<PacmanMaze> {
           newDirection = validMoves[Random().nextInt(validMoves.length)];
         } else {
           Offset bestDirection = validMoves[0];
-          double minDistance = double.infinity;
+          double bestDistance = isPowered ? -1 : double.infinity;
           for (var dir in validMoves) {
             int newRow = currentRow + dir.dy.toInt();
             int newCol = currentCol + dir.dx.toInt();
             double distance = sqrt(pow(playerRow - newRow, 2) + pow(playerCol - newCol, 2));
-            if (distance < minDistance) {
-              minDistance = distance;
+            if (isPowered ? distance > bestDistance : distance < bestDistance) {
+              bestDistance = distance;
               bestDirection = dir;
             }
           }
@@ -361,10 +402,15 @@ class _PacmanMazeState extends State<PacmanMaze> {
   }
 
   void checkCollisions() {
-    if (_isInvulnerable) return;
+    if (_isInvulnerable && !isPowered) return;
     for (int i = 0; i < ghostPositions.length; i++) {
+      if (enemyOfflineTime[i] > 0) continue;
       double distance = sqrt(pow(ghostPositions[i].dx - playerCol, 2) + pow(ghostPositions[i].dy - playerRow, 2));
       if (distance < 0.8) {
+        if (isPowered) {
+          _catchEnemy(i);
+          continue;
+        }
         handleGhostCollision();
         break;
       }
@@ -402,6 +448,7 @@ class _PacmanMazeState extends State<PacmanMaze> {
         } else if (mazeLayout[playerRow][playerCol] == 3) {
           mazeLayout[playerRow][playerCol] = 0;
           score += 50;
+          powerRemaining = powerDuration(level);
           HapticFeedback.mediumImpact();
         }
         // Clearing the maze wins the level, even if an enemy is on the last dot.
@@ -493,6 +540,12 @@ class _PacmanMazeState extends State<PacmanMaze> {
     if (row == playerRow && col == playerCol && isPacmanVisible) {
       return Container(
         color: Colors.black,
+        foregroundDecoration: isPowered
+            ? BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.greenAccent, width: 2),
+              )
+            : null,
         child: Center(
           child: CustomPaint(
             painter: PacmanPainter(direction: _getPacmanDirection(), mouthAngle: _mouthAngle),
@@ -501,21 +554,35 @@ class _PacmanMazeState extends State<PacmanMaze> {
         ),
       );
     }
+    // Draw active enemies first so an offline one can never hide a threat.
+    int enemy = -1;
     for (int i = 0; i < ghostPositions.length; i++) {
-      if (ghostPositions[i].dy.toInt() == row && ghostPositions[i].dx.toInt() == col) {
-        return Container(
-          color: Colors.black,
-          child: Center(
+      if (ghostPositions[i].dy.toInt() != row || ghostPositions[i].dx.toInt() != col) continue;
+      if (enemy == -1 || enemyOfflineTime[i] == 0) enemy = i;
+      if (enemyOfflineTime[i] == 0) break;
+    }
+    if (enemy != -1) {
+      final isOffline = enemyOfflineTime[enemy] > 0;
+      // The target marker blinks during the last two seconds of power mode.
+      final showTarget = isPowered && !isOffline && (powerRemaining > 2000 || powerRemaining % 400 < 200);
+      return Container(
+        color: Colors.black,
+        foregroundDecoration: showTarget
+            ? BoxDecoration(border: Border.all(color: Colors.amberAccent, width: 1.5))
+            : null,
+        child: Center(
+          child: Opacity(
+            opacity: isOffline ? 0.25 : 1,
             child: CustomPaint(
               painter: GhostPainter(
-                color: [Colors.redAccent, Colors.pinkAccent, Colors.cyanAccent][i],
-                direction: ghostDirections[i],
+                color: [Colors.redAccent, Colors.pinkAccent, Colors.cyanAccent][enemy],
+                direction: ghostDirections[enemy],
               ),
               size: Size(22, 22),
             ),
           ),
-        );
-      }
+        ),
+      );
     }
     switch (value) {
       case 1:
@@ -631,6 +698,31 @@ class _PacmanMazeState extends State<PacmanMaze> {
                   ),
                 ),
               ),
+            ),
+            // Always takes up space so the maze does not move when power starts.
+            SizedBox(
+              height: 22,
+              child: isPowered
+                  ? Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          Text(
+                            "POWER ${(powerRemaining / 1000).ceil()}s",
+                            style: TextStyle(color: Colors.greenAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                          ),
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: LinearProgressIndicator(
+                              value: powerRemaining / powerDuration(level),
+                              color: Colors.greenAccent,
+                              backgroundColor: Colors.white10,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : null,
             ),
             Expanded(
               child: Center(
