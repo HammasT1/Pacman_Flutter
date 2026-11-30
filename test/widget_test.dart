@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pacman_game/main.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   // Opens the game from a menu page with a single dot left beside the player.
   Future<dynamic> openGameWithOneDotLeft(WidgetTester tester, {int dot = 2}) async {
     tester.view.physicalSize = const Size(360, 740);

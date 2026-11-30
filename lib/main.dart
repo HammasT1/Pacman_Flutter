@@ -3,6 +3,7 @@ import 'package:flutter_joystick/flutter_joystick.dart';
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/services.dart';
+import 'package:pacman_game/leaderboard.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -126,9 +127,9 @@ class _StartScreenState extends State<StartScreen> with SingleTickerProviderStat
                         context,
                         MaterialPageRoute(
                           builder: (context) => PacmanMaze(
-                            playerName: _nameController.text.isEmpty
+                            playerName: _nameController.text.trim().isEmpty
                                 ? 'PLAYER 1'
-                                : _nameController.text.toUpperCase(),
+                                : _nameController.text.trim().toUpperCase(),
                           ),
                         ),
                       );
@@ -150,6 +151,17 @@ class _StartScreenState extends State<StartScreen> with SingleTickerProviderStat
                   ),
                 ],
                 SizedBox(height: 20),
+                if (!_showInstructions)
+                  TextButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const LeaderboardScreen()),
+                    ),
+                    child: Text(
+                      'TOP 10',
+                      style: TextStyle(color: Colors.yellow, fontWeight: FontWeight.bold),
+                    ),
+                  ),
                 TextButton(
                   onPressed: () {
                     setState(() => _showInstructions = !_showInstructions);
@@ -245,6 +257,7 @@ class _PacmanMazeState extends State<PacmanMaze> {
   bool isGameOver = false;
   bool isLevelComplete = false;
   bool isPaused = false;
+  bool _scoreSaved = false;
   double _mouthAngle = 0.3;
   // Power and offline times are in milliseconds and only count down during play.
   int powerRemaining = 0;
@@ -498,21 +511,72 @@ class _PacmanMazeState extends State<PacmanMaze> {
     _startEnemyTimer();
   }
 
+  /// Saves this run's score once. Returns its leaderboard rank, if it has one.
+  Future<int?> _saveScore() {
+    if (_scoreSaved) return Future.value(null);
+    _scoreSaved = true;
+    final result = Leaderboard.add(
+      ScoreEntry(name: widget.playerName, score: score, level: level),
+    );
+    // A failed save must not crash the game. The dialog still shows the error.
+    result.ignore();
+    return result;
+  }
+
+  void _onLeaveGame() {
+    // Stop play during the exit animation so the saved score is final.
+    isGameOver = true;
+    _saveScore();
+  }
+
   void showGameOverDialog() {
+    final rankResult = _saveScore();
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        backgroundColor: Color(0xFF1A1A1A),
-        shape: RoundedRectangleBorder(side: BorderSide(color: Colors.redAccent), borderRadius: BorderRadius.circular(15)),
-        title: Text("GAME OVER", style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
-        content: Text("LEVEL REACHED: $level\nTOTAL SCORE: $score", style: TextStyle(color: Colors.white, fontSize: 20)),
-        actions: [
-          TextButton(
-            onPressed: () { Navigator.of(context).pop(); restartGame(); },
-            child: Text("RETRY", style: TextStyle(color: Colors.yellow, fontWeight: FontWeight.bold)),
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: Color(0xFF1A1A1A),
+          shape: RoundedRectangleBorder(side: BorderSide(color: Colors.redAccent), borderRadius: BorderRadius.circular(15)),
+          title: Text("GAME OVER", style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text("LEVEL REACHED: $level\nTOTAL SCORE: $score", style: TextStyle(color: Colors.white, fontSize: 20)),
+              FutureBuilder<int?>(
+                future: rankResult,
+                builder: (context, snapshot) {
+                  if (!snapshot.hasError && snapshot.data == null) return SizedBox.shrink();
+                  return Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: Text(
+                      snapshot.hasError ? "Your score could not be saved." : "TOP 10 SCORE: #${snapshot.data}",
+                      style: TextStyle(
+                        color: snapshot.hasError ? Colors.redAccent : Colors.greenAccent,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
           ),
-        ],
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                Navigator.of(context).pop();
+              },
+              child: Text("MAIN MENU", style: TextStyle(color: Colors.white70)),
+            ),
+            TextButton(
+              onPressed: () { Navigator.of(dialogContext).pop(); restartGame(); },
+              child: Text("RETRY", style: TextStyle(color: Colors.yellow, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -521,6 +585,7 @@ class _PacmanMazeState extends State<PacmanMaze> {
     setState(() {
       score = 0; lives = 3; level = 1;
       isGameOver = false; isPaused = false; isLevelComplete = false;
+      _scoreSaved = false;
       _resetBoard();
     });
     _startEnemyTimer();
@@ -640,6 +705,15 @@ class _PacmanMazeState extends State<PacmanMaze> {
 
   @override
   Widget build(BuildContext context) {
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _onLeaveGame();
+      },
+      child: _buildGame(),
+    );
+  }
+
+  Widget _buildGame() {
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
