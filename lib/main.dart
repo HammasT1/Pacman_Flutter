@@ -209,6 +209,12 @@ class _StartScreenState extends State<StartScreen> with SingleTickerProviderStat
   }
 }
 
+/// Delay between enemy moves. Lower is faster, down to a playable minimum.
+int enemyMoveInterval(int level) => max(140, 350 - (level - 1) * 30);
+
+/// Chance that an enemy moves randomly instead of chasing the player.
+double enemyRandomMoveChance(int level) => max(0.05, 0.2 - (level - 1) * 0.03);
+
 class PacmanMaze extends StatefulWidget {
   final String playerName;
   PacmanMaze({required this.playerName});
@@ -226,9 +232,12 @@ class _PacmanMazeState extends State<PacmanMaze> {
   int prevCol = 1;
   int score = 0;
   int lives = 3;
+  int level = 1;
   bool isGameOver = false;
+  bool isLevelComplete = false;
   bool isPaused = false;
   double _mouthAngle = 0.3;
+  Timer? _enemyTimer;
   Timer? _animationTimer;
   bool _isInvulnerable = false;
   Timer? _invulnerabilityTimer;
@@ -266,23 +275,45 @@ class _PacmanMazeState extends State<PacmanMaze> {
     [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
   ];
 
-  List<Offset> ghostPositions = [Offset(1, 13), Offset(14, 20), Offset(26, 7)];
-  List<Offset> ghostDirections = [Offset(0, 1), Offset(0, -1), Offset(1, 0)];
+  static const List<Offset> _enemyStartPositions = [Offset(1, 13), Offset(14, 19), Offset(26, 7)];
+  static const List<Offset> _enemyStartDirections = [Offset(0, 1), Offset(0, -1), Offset(1, 0)];
+
+  List<Offset> ghostPositions = [..._enemyStartPositions];
+  List<Offset> ghostDirections = [..._enemyStartDirections];
 
   @override
   void initState() {
     super.initState();
     initialLayout = mazeLayout.map((row) => [...row]).toList();
-    Timer.periodic(Duration(milliseconds: 350), (timer) {
-      if (!isGameOver && !isPaused) moveGhosts();
-    });
+    _startEnemyTimer();
     _animationTimer = Timer.periodic(Duration(milliseconds: 150), (timer) {
       if (!isPaused) setState(() => _mouthAngle = _mouthAngle == 0.3 ? 0.05 : 0.3);
     });
   }
 
+  void _startEnemyTimer() {
+    _enemyTimer?.cancel();
+    _enemyTimer = Timer.periodic(Duration(milliseconds: enemyMoveInterval(level)), (timer) {
+      if (!isGameOver && !isPaused && !isLevelComplete) moveGhosts();
+    });
+  }
+
+  void _resetPositions() {
+    playerRow = 1; playerCol = 1; prevRow = 1; prevCol = 1;
+    ghostPositions = [..._enemyStartPositions];
+    ghostDirections = [..._enemyStartDirections];
+  }
+
+  void _resetBoard() {
+    _invulnerabilityTimer?.cancel();
+    _isInvulnerable = false;
+    mazeLayout = initialLayout.map((row) => [...row]).toList();
+    _resetPositions();
+  }
+
   @override
   void dispose() {
+    _enemyTimer?.cancel();
     _animationTimer?.cancel();
     _invulnerabilityTimer?.cancel();
     super.dispose();
@@ -302,27 +333,28 @@ class _PacmanMazeState extends State<PacmanMaze> {
           return (newRow >= 0 && newRow < mazeLayout.length && newCol >= 0 && newCol < mazeLayout[0].length && mazeLayout[newRow][newCol] != 1);
         }).toList();
 
-        if (validMoves.isNotEmpty) {
-          Offset newDirection;
-          if (Random().nextDouble() < 0.2) {
-            newDirection = validMoves[Random().nextInt(validMoves.length)];
-          } else {
-            Offset bestDirection = validMoves[0];
-            double minDistance = double.infinity;
-            for (var dir in validMoves) {
-              int newRow = currentRow + dir.dy.toInt();
-              int newCol = currentCol + dir.dx.toInt();
-              double distance = sqrt(pow(playerRow - newRow, 2) + pow(playerCol - newCol, 2));
-              if (distance < minDistance) {
-                minDistance = distance;
-                bestDirection = dir;
-              }
+        // Turn around at dead ends so enemies never get stuck.
+        if (validMoves.isEmpty) validMoves.add(-ghostDirections[i]);
+
+        Offset newDirection;
+        if (Random().nextDouble() < enemyRandomMoveChance(level)) {
+          newDirection = validMoves[Random().nextInt(validMoves.length)];
+        } else {
+          Offset bestDirection = validMoves[0];
+          double minDistance = double.infinity;
+          for (var dir in validMoves) {
+            int newRow = currentRow + dir.dy.toInt();
+            int newCol = currentCol + dir.dx.toInt();
+            double distance = sqrt(pow(playerRow - newRow, 2) + pow(playerCol - newCol, 2));
+            if (distance < minDistance) {
+              minDistance = distance;
+              bestDirection = dir;
             }
-            newDirection = bestDirection;
           }
-          ghostPositions[i] = Offset(currentCol.toDouble() + newDirection.dx, currentRow.toDouble() + newDirection.dy);
-          ghostDirections[i] = newDirection;
+          newDirection = bestDirection;
         }
+        ghostPositions[i] = Offset(currentCol.toDouble() + newDirection.dx, currentRow.toDouble() + newDirection.dy);
+        ghostDirections[i] = newDirection;
       }
       checkCollisions();
     });
@@ -350,14 +382,13 @@ class _PacmanMazeState extends State<PacmanMaze> {
         isGameOver = true;
         showGameOverDialog();
       } else {
-        playerRow = 1; playerCol = 1;
-        ghostPositions = [Offset(1, 13), Offset(14, 20), Offset(26, 7)];
+        _resetPositions();
       }
     });
   }
 
   void movePlayer(int dRow, int dCol) {
-    if (isPaused || isGameOver) return;
+    if (isPaused || isGameOver || isLevelComplete) return;
     final newRow = playerRow + dRow;
     final newCol = playerCol + dCol;
     if (newRow >= 0 && newRow < mazeLayout.length && newCol >= 0 && newCol < mazeLayout[0].length && mazeLayout[newRow][newCol] != 1) {
@@ -373,9 +404,51 @@ class _PacmanMazeState extends State<PacmanMaze> {
           score += 50;
           HapticFeedback.mediumImpact();
         }
-        checkCollisions();
+        // Clearing the maze wins the level, even if an enemy is on the last dot.
+        isLevelComplete = !mazeLayout.any((row) => row.any((cell) => cell == 2 || cell == 3));
+        if (!isLevelComplete) checkCollisions();
       });
+      if (isLevelComplete) showLevelCompleteDialog();
     }
+  }
+
+  void showLevelCompleteDialog() {
+    HapticFeedback.heavyImpact();
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: Color(0xFF1A1A1A),
+          shape: RoundedRectangleBorder(side: BorderSide(color: Colors.greenAccent), borderRadius: BorderRadius.circular(15)),
+          title: Text("LEVEL $level COMPLETE!", style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold)),
+          content: Text("SCORE: $score\nLIVES LEFT: $lives", style: TextStyle(color: Colors.white, fontSize: 20)),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                Navigator.of(context).pop();
+              },
+              child: Text("MAIN MENU", style: TextStyle(color: Colors.white70)),
+            ),
+            TextButton(
+              onPressed: () { Navigator.of(dialogContext).pop(); startNextLevel(); },
+              child: Text("NEXT LEVEL", style: TextStyle(color: Colors.yellow, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void startNextLevel() {
+    setState(() {
+      level++;
+      isLevelComplete = false;
+      _resetBoard();
+    });
+    _startEnemyTimer();
   }
 
   void showGameOverDialog() {
@@ -386,7 +459,7 @@ class _PacmanMazeState extends State<PacmanMaze> {
         backgroundColor: Color(0xFF1A1A1A),
         shape: RoundedRectangleBorder(side: BorderSide(color: Colors.redAccent), borderRadius: BorderRadius.circular(15)),
         title: Text("GAME OVER", style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
-        content: Text("TOTAL SCORE: $score", style: TextStyle(color: Colors.white, fontSize: 20)),
+        content: Text("LEVEL REACHED: $level\nTOTAL SCORE: $score", style: TextStyle(color: Colors.white, fontSize: 20)),
         actions: [
           TextButton(
             onPressed: () { Navigator.of(context).pop(); restartGame(); },
@@ -399,12 +472,11 @@ class _PacmanMazeState extends State<PacmanMaze> {
 
   void restartGame() {
     setState(() {
-      playerRow = 1; playerCol = 1; prevRow = 1; prevCol = 1;
-      score = 0; lives = 3; isGameOver = false; isPaused = false;
-      _isInvulnerable = false;
-      mazeLayout = initialLayout.map((row) => [...row]).toList();
-      ghostPositions = [Offset(1, 13), Offset(14, 20), Offset(26, 7)];
+      score = 0; lives = 3; level = 1;
+      isGameOver = false; isPaused = false; isLevelComplete = false;
+      _resetBoard();
     });
+    _startEnemyTimer();
   }
 
   void joystickMove(double x, double y) {
@@ -519,19 +591,35 @@ class _PacmanMazeState extends State<PacmanMaze> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text("PLAYER", style: TextStyle(color: Colors.grey, fontSize: 10)),
+                            Text(
+                              widget.playerName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: Colors.yellow, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                      ),
+                      SizedBox(width: 12),
                       Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text("PLAYER", style: TextStyle(color: Colors.grey, fontSize: 10)),
-                          Text(widget.playerName, style: TextStyle(color: Colors.yellow, fontWeight: FontWeight.bold)),
+                          Text("LEVEL", style: TextStyle(color: Colors.grey, fontSize: 10)),
+                          Text("$level", style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
                         ],
                       ),
+                      SizedBox(width: 16),
                       Column(
                         children: [
                           Text("SCORE", style: TextStyle(color: Colors.grey, fontSize: 10)),
                           Text("$score", style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
                         ],
                       ),
+                      SizedBox(width: 16),
                       Row(
                         children: List.generate(3, (index) => Icon(
                           Icons.favorite,
@@ -578,6 +666,8 @@ class _PacmanMazeState extends State<PacmanMaze> {
               child: Center(
                 child: Joystick(
                   mode: JoystickMode.all,
+                  // The intro animation crashes if the screen closes while it plays.
+                  includeInitialAnimation: false,
                   listener: (details) => joystickMove(details.x, details.y),
                   base: Container(
                     width: 100, height: 100,
