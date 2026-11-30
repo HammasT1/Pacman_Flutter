@@ -3,13 +3,20 @@ import 'package:flutter_joystick/flutter_joystick.dart';
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/services.dart';
+import 'package:pacman_game/game_feedback.dart';
 import 'package:pacman_game/leaderboard.dart';
+import 'package:pacman_game/settings.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp])
-      .then((_) {
+      .then((_) async {
+    final settings = GameSettings();
+    await settings.load();
+    gameFeedback = GameFeedback(settings: settings, output: DeviceSoundOutput());
     runApp(PacmanApp());
+    // Sounds load in the background so they do not delay the start screen.
+    gameFeedback.start();
   });
 }
 
@@ -162,6 +169,19 @@ class _StartScreenState extends State<StartScreen> with SingleTickerProviderStat
                       style: TextStyle(color: Colors.yellow, fontWeight: FontWeight.bold),
                     ),
                   ),
+                if (!_showInstructions)
+                  TextButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => SettingsScreen(settings: gameFeedback.settings),
+                      ),
+                    ),
+                    child: Text(
+                      'SETTINGS',
+                      style: TextStyle(color: Colors.blueAccent, fontWeight: FontWeight.bold),
+                    ),
+                  ),
                 TextButton(
                   onPressed: () {
                     setState(() => _showInstructions = !_showInstructions);
@@ -312,6 +332,8 @@ class _PacmanMazeState extends State<PacmanMaze> {
   void initState() {
     super.initState();
     initialLayout = mazeLayout.map((row) => [...row]).toList();
+    // Try again in case the music could not start earlier.
+    gameFeedback.syncMusic();
     _startEnemyTimer();
     _powerTimer = Timer.periodic(Duration(milliseconds: 100), (timer) => _tickPower(100));
     _animationTimer = Timer.periodic(Duration(milliseconds: 150), (timer) {
@@ -338,7 +360,7 @@ class _PacmanMazeState extends State<PacmanMaze> {
   }
 
   void _catchEnemy(int i) {
-    HapticFeedback.mediumImpact();
+    gameFeedback.play(GameEvent.catchEnemy);
     score += enemyCatchBonus;
     ghostPositions[i] = _enemyStartPositions[i];
     ghostDirections[i] = _enemyStartDirections[i];
@@ -431,9 +453,9 @@ class _PacmanMazeState extends State<PacmanMaze> {
   }
 
   void handleGhostCollision() {
-    HapticFeedback.heavyImpact();
     setState(() {
       lives--;
+      gameFeedback.play(lives <= 0 ? GameEvent.gameOver : GameEvent.hit);
       _isInvulnerable = true;
       _invulnerabilityTimer?.cancel();
       _invulnerabilityTimer = Timer(Duration(seconds: 3), () => setState(() => _isInvulnerable = false));
@@ -457,12 +479,12 @@ class _PacmanMazeState extends State<PacmanMaze> {
         if (mazeLayout[playerRow][playerCol] == 2) {
           mazeLayout[playerRow][playerCol] = 0;
           score += 10;
-          HapticFeedback.selectionClick();
+          gameFeedback.play(GameEvent.dot);
         } else if (mazeLayout[playerRow][playerCol] == 3) {
           mazeLayout[playerRow][playerCol] = 0;
           score += 50;
           powerRemaining = powerDuration(level);
-          HapticFeedback.mediumImpact();
+          gameFeedback.play(GameEvent.power);
         }
         // Clearing the maze wins the level, even if an enemy is on the last dot.
         isLevelComplete = !mazeLayout.any((row) => row.any((cell) => cell == 2 || cell == 3));
@@ -473,7 +495,7 @@ class _PacmanMazeState extends State<PacmanMaze> {
   }
 
   void showLevelCompleteDialog() {
-    HapticFeedback.heavyImpact();
+    gameFeedback.play(GameEvent.levelComplete);
     showDialog(
       context: context,
       barrierDismissible: false,
