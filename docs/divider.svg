@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 16" aria-hidden="true">
+<defs><linearGradient id="g"><stop stop-color="#448AFF"/><stop offset=".25" stop-color="#18FFFF"/><stop offset=".5" stop-color="#FFEB3B"/><stop offset=".75" stop-color="#FF4081"/><stop offset="1" stop-color="#448AFF"/></linearGradient></defs>
+<style>.p{stroke-dasharray:120 1080;animation:m 4s linear infinite}@keyframes m{from{stroke-dashoffset:1200}to{stroke-dashoffset:0}}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<rect x="4" y="7" width="1192" height="2" rx="1" fill="url(#g)" opacity=".5"/>
+<line x1="4" y1="8" x2="1196" y2="8" stroke="#FFEB3B" stroke-width="5" stroke-linecap="round" class="p"/></svg>
